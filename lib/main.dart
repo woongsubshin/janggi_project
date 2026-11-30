@@ -117,7 +117,6 @@ class _LobbyScreenState extends State<LobbyScreen> {
       ),
     );
 
-    // 상대방이 연결 후 첫 신호("JOIN")를 보내면 응답 후 게임 화면으로 이동
     late StreamSubscription writeSub;
     writeSub = _peripheral!.characteristicWriteRequested.listen((args) async {
       await _peripheral!.respondWriteRequest(args.request);
@@ -185,7 +184,6 @@ class _LobbyScreenState extends State<LobbyScreen> {
               c,
               state: true,
             );
-            // 호스트에게 입장 신호 전송
             await _central!.writeCharacteristic(
               host,
               c,
@@ -402,6 +400,7 @@ class _JanggiGameScreenState extends State<JanggiGameScreen> {
   List<Point<int>> validMoves = [];
   StreamSubscription? _bleDataSub;
   String? winnerMessage;
+  bool isInCheck = false; // 현재 장군 상태 여부
 
   @override
   void initState() {
@@ -462,7 +461,6 @@ class _JanggiGameScreenState extends State<JanggiGameScreen> {
   }
 
   void _applyRemoteMove(String data) {
-    // 형식: "fromR,fromC-toR,toC"
     final parts = data.split('-');
     if (parts.length != 2) return;
     final from = parts[0].split(',').map(int.parse).toList();
@@ -506,7 +504,6 @@ class _JanggiGameScreenState extends State<JanggiGameScreen> {
   void _onCellTap(int r, int c) {
     if (!_canControlCurrentTurn) return;
 
-    // 이미 기물을 선택한 상태에서 이동 가능한 칸을 누른 경우
     if (selectedRow != null && selectedCol != null) {
       if (validMoves.any((p) => p.x == r && p.y == c)) {
         _executeMove(selectedRow!, selectedCol!, r, c, isRemote: false);
@@ -514,7 +511,6 @@ class _JanggiGameScreenState extends State<JanggiGameScreen> {
       }
     }
 
-    // 내 기물 선택
     final piece = board[r][c];
     if (piece != null && piece.team == currentTurn) {
       setState(() {
@@ -531,10 +527,159 @@ class _JanggiGameScreenState extends State<JanggiGameScreen> {
     }
   }
 
+  // 특정 진영(defenderTeam)의 왕(궁)이 다음 턴에 잡힐 수 있는 상태(장군)인지 확인
+  bool _isKingInCheck(Team defenderTeam) {
+    Point<int>? kingPos;
+    for (int r = 0; r < 10; r++) {
+      for (int c = 0; c < 9; c++) {
+        final p = board[r][c];
+        if (p != null && p.team == defenderTeam && p.type == PieceType.gung) {
+          kingPos = Point(r, c);
+          break;
+        }
+      }
+      if (kingPos != null) break;
+    }
+    if (kingPos == null) return false;
+
+    final attackerTeam = defenderTeam == Team.cho ? Team.han : Team.cho;
+    for (int r = 0; r < 10; r++) {
+      for (int c = 0; c < 9; c++) {
+        final p = board[r][c];
+        if (p != null && p.team == attackerTeam) {
+          final moves = _getValidMoves(r, c);
+          if (moves.any((m) => m.x == kingPos!.x && m.y == kingPos.y)) {
+            return true;
+          }
+        }
+      }
+    }
+    return false;
+  }
+
+  // 대형 "장이요!" 팝업 표시
+  void _showJangPopup(Team attackerTeam) {
+    if (!mounted) return;
+    final attackerName = attackerTeam == Team.cho ? '초나라(楚)' : '한나라(漢)';
+    final accentColor = attackerTeam == Team.cho ? const Color(0xFF0D47A1) : const Color(0xFFB71C1C);
+
+    showGeneralDialog(
+      context: context,
+      barrierDismissible: true,
+      barrierLabel: '장이요',
+      barrierColor: Colors.black54,
+      transitionDuration: const Duration(milliseconds: 220),
+      pageBuilder: (dialogContext, animation, secondaryAnimation) {
+        // 1.4초 후 자동으로 팝업 닫기
+        Future.delayed(const Duration(milliseconds: 1400), () {
+          if (dialogContext.mounted && Navigator.of(dialogContext).canPop()) {
+            Navigator.of(dialogContext).pop();
+          }
+        });
+
+        return Center(
+          child: Material(
+            color: Colors.transparent,
+            child: GestureDetector(
+              onTap: () {
+                if (Navigator.of(dialogContext).canPop()) {
+                  Navigator.of(dialogContext).pop();
+                }
+              },
+              child: Container(
+                width: MediaQuery.of(context).size.width * 0.82,
+                constraints: const BoxConstraints(maxWidth: 420),
+                padding: const EdgeInsets.symmetric(vertical: 34, horizontal: 24),
+                decoration: BoxDecoration(
+                  gradient: const LinearGradient(
+                    begin: Alignment.topLeft,
+                    end: Alignment.bottomRight,
+                    colors: [Color(0xFFFFF8E7), Color(0xFFF3D59B)],
+                  ),
+                  borderRadius: BorderRadius.circular(24),
+                  border: Border.all(color: accentColor, width: 5),
+                  boxShadow: const [
+                    BoxShadow(
+                      color: Colors.black45,
+                      blurRadius: 24,
+                      offset: Offset(0, 10),
+                    ),
+                  ],
+                ),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+                      decoration: BoxDecoration(
+                        color: accentColor,
+                        borderRadius: BorderRadius.circular(20),
+                      ),
+                      child: Text(
+                        '$attackerName의 공격!',
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 16,
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 16),
+                    Text(
+                      '장이요!',
+                      style: TextStyle(
+                        fontSize: 58,
+                        fontWeight: FontWeight.w900,
+                        letterSpacing: 4,
+                        color: accentColor,
+                        shadows: const [
+                          Shadow(
+                            color: Colors.black26,
+                            offset: Offset(2, 3),
+                            blurRadius: 4,
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    const Text(
+                      '궁(王)이 위험합니다. 방어하세요!',
+                      style: TextStyle(
+                        fontSize: 16,
+                        fontWeight: FontWeight.w700,
+                        color: Color(0xFF4E342E),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        );
+      },
+      transitionBuilder: (context, animation, secondaryAnimation, child) {
+        return ScaleTransition(
+          scale: CurvedAnimation(
+            parent: animation,
+            curve: Curves.elasticOut,
+          ),
+          child: FadeTransition(
+            opacity: animation,
+            child: child,
+          ),
+        );
+      },
+    );
+  }
+
   void _executeMove(int fr, int fc, int tr, int tc, {required bool isRemote}) {
     final movingPiece = board[fr][fc];
     final targetPiece = board[tr][tc];
     if (movingPiece == null) return;
+
+    final attackerTeam = movingPiece.team;
+    final defenderTeam = attackerTeam == Team.cho ? Team.han : Team.cho;
+    bool calledJang = false;
 
     setState(() {
       board[tr][tc] = movingPiece;
@@ -545,14 +690,25 @@ class _JanggiGameScreenState extends State<JanggiGameScreen> {
 
       // 왕(궁)을 잡으면 승리
       if (targetPiece != null && targetPiece.type == PieceType.gung) {
-        winnerMessage = movingPiece.team == Team.cho ? '초나라(楚) 승리!' : '한나라(漢) 승리!';
+        winnerMessage = attackerTeam == Team.cho ? '초나라(楚) 승리!' : '한나라(漢) 승리!';
+        isInCheck = false;
       } else {
-        currentTurn = currentTurn == Team.cho ? Team.han : Team.cho;
+        currentTurn = defenderTeam;
+        // 다음 턴에 상대 왕을 먹을 수 있는 상태(장군)인지 판정
+        calledJang = _isKingInCheck(defenderTeam);
+        isInCheck = calledJang;
       }
     });
 
     if (!isRemote) {
       _sendBleMove(fr, fc, tr, tc);
+    }
+
+    // 장군일 때 대형 "장이요!" 팝업 띄우기
+    if (calledJang && winnerMessage == null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        _showJangPopup(attackerTeam);
+      });
     }
   }
 
@@ -738,8 +894,12 @@ class _JanggiGameScreenState extends State<JanggiGameScreen> {
     final isGuest = widget.mode == GameMode.bleGuest;
     String turnInfo = winnerMessage ??
         (currentTurn == Team.cho ? '초나라(楚) 차례' : '한나라(漢) 차례');
-    if (winnerMessage == null && widget.mode != GameMode.localPassAndPlay) {
-      turnInfo += _canControlCurrentTurn ? ' (내 차례)' : ' (상대방 생각 중...)';
+    if (winnerMessage == null) {
+      if (isInCheck) {
+        turnInfo += ' [장군!]';
+      } else if (widget.mode != GameMode.localPassAndPlay) {
+        turnInfo += _canControlCurrentTurn ? ' (내 차례)' : ' (상대방 생각 중...)';
+      }
     }
 
     return Scaffold(
@@ -756,6 +916,7 @@ class _JanggiGameScreenState extends State<JanggiGameScreen> {
               onPressed: () {
                 setState(() {
                   winnerMessage = null;
+                  isInCheck = false;
                   currentTurn = Team.cho;
                   selectedRow = null;
                   validMoves = [];
