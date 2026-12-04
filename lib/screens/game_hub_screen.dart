@@ -5,6 +5,7 @@ import '../games/janggi/janggi_lobby_screen.dart';
 import '../games/omok/omok_lobby_screen.dart';
 import '../games/chess/chess_lobby_screen.dart';
 import '../games/baduk/baduk_lobby_screen.dart';
+import '../games/mahjong/mahjong_lobby_screen.dart';
 
 // [1-001] 통합 게임 선택 로비 화면 (다국어 지원)
 class GameHubScreen extends StatelessWidget {
@@ -76,7 +77,13 @@ class GameHubScreen extends StatelessWidget {
             subtitle: langCtrl.tr('mahjong_sub'),
             icon: Icons.view_module,
             color: const Color(0xFF1B5E20),
-            isAvailable: false,
+            isAvailable: true,
+            onTap: () {
+              Navigator.push(
+                context,
+                MaterialPageRoute(builder: (_) => const MahjongLobbyScreen()),
+              );
+            },
           ),
         ];
 
