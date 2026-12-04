@@ -6,6 +6,7 @@ import '../../core/ble_manager.dart';
 
 enum ChessSide { white, black }
 enum ChessPieceType { king, queen, rook, bishop, knight, pawn }
+enum ChessPieceStyle { flat2D, shaded3D } // [5-002] 2D 평면 / 3D 입체 음영 기물 스타일 옵션
 
 class ChessPiece {
   final ChessSide side;
@@ -17,7 +18,8 @@ class ChessPiece {
   ChessPiece copyWith({bool? hasMoved}) =>
       ChessPiece(side, type, hasMoved: hasMoved ?? this.hasMoved);
 
-  String get symbol {
+  // 2D 모드용 외곽선/채움 유니코드 기호
+  String get flatSymbol {
     if (side == ChessSide.white) {
       switch (type) {
         case ChessPieceType.king:
@@ -50,6 +52,24 @@ class ChessPiece {
       }
     }
   }
+
+  // 3D 입체 음영 모드용 솔리드 실루엣 기호 (백/흑 모두 채움 형태 기반에 재질·광원 적용)
+  String get solidSymbol {
+    switch (type) {
+      case ChessPieceType.king:
+        return '♚';
+      case ChessPieceType.queen:
+        return '♛';
+      case ChessPieceType.rook:
+        return '♜';
+      case ChessPieceType.bishop:
+        return '♝';
+      case ChessPieceType.knight:
+        return '♞';
+      case ChessPieceType.pawn:
+        return '♟';
+    }
+  }
 }
 
 class ChessGameScreen extends StatefulWidget {
@@ -68,7 +88,8 @@ class ChessGameScreen extends StatefulWidget {
 
 class _ChessGameScreenState extends State<ChessGameScreen> {
   late List<List<ChessPiece?>> board;
-  ChessSide currentTurn = ChessSide.white; // 백(White) 선공
+  ChessSide currentTurn = ChessSide.white;
+  ChessPieceStyle pieceStyle = ChessPieceStyle.shaded3D; // 기본값: 3D 입체 음영 스타일
   Point<int>? selectedPos;
   List<Point<int>> validMoves = [];
   Point<int>? lastFrom;
@@ -165,7 +186,6 @@ class _ChessGameScreenState extends State<ChessGameScreen> {
     bool gameEnded = false;
 
     setState(() {
-      // 캐슬링 처리 (킹이 2칸 이동 시 룩 동반 이동)
       if (piece.type == ChessPieceType.king && (tc - fc).abs() == 2) {
         if (tc == 6) {
           board[fr][5] = board[fr][7]?.copyWith(hasMoved: true);
@@ -176,7 +196,6 @@ class _ChessGameScreenState extends State<ChessGameScreen> {
         }
       }
 
-      // 폰 끝줄 도달 시 퀸 자동 승급(Promotion)
       if (piece.type == ChessPieceType.pawn && (tr == 0 || tr == 7)) {
         board[tr][tc] = ChessPiece(piece.side, ChessPieceType.queen, hasMoved: true);
       } else {
@@ -219,7 +238,6 @@ class _ChessGameScreenState extends State<ChessGameScreen> {
     }
   }
 
-  // [5-003] 장기의 '장이요!'와 동일한 규격의 CHECK! 팝업 알림
   void _showCheckPopup(ChessSide attacker) {
     if (!mounted) return;
     final attackerName = attacker == ChessSide.white ? '백(♔)' : '흑(♚)';
@@ -319,7 +337,6 @@ class _ChessGameScreenState extends State<ChessGameScreen> {
     );
   }
 
-  // [5-003] 오목 승리 팝업과 동일한 규격의 대국 종료 팝업
   void _showEndPopup(String title, {required bool isDraw, required ChessSide winnerSide}) {
     if (!mounted) return;
     final accentColor = isDraw
@@ -455,7 +472,6 @@ class _ChessGameScreenState extends State<ChessGameScreen> {
     return false;
   }
 
-  // [5-003] 자살수(체크 방치) 필터링 및 캐슬링 통과 칸 공격 검증이 적용된 합법 수 계산
   List<Point<int>> _getLegalMoves(int r, int c) {
     final piece = board[r][c];
     if (piece == null) return [];
@@ -463,7 +479,6 @@ class _ChessGameScreenState extends State<ChessGameScreen> {
     final legal = <Point<int>>[];
 
     for (final move in pseudo) {
-      // 캐슬링 시 킹이 지나가는 중간 칸도 공격받지 않아야 함
       if (piece.type == ChessPieceType.king && (move.y - c).abs() == 2) {
         final passCol = (c + move.y) ~/ 2;
         final passSim = [
@@ -595,7 +610,6 @@ class _ChessGameScreenState extends State<ChessGameScreen> {
           }
         }
         if (includeCastling && !piece.hasMoved && !_isKingInCheck(state, piece.side)) {
-          // 킹사이드 캐슬링
           final kRook = state[r][7];
           if (kRook != null &&
               kRook.type == ChessPieceType.rook &&
@@ -604,7 +618,6 @@ class _ChessGameScreenState extends State<ChessGameScreen> {
               state[r][6] == null) {
             moves.add(Point(r, 6));
           }
-          // 퀸사이드 캐슬링
           final qRook = state[r][0];
           if (qRook != null &&
               qRook.type == ChessPieceType.rook &&
@@ -628,7 +641,6 @@ class _ChessGameScreenState extends State<ChessGameScreen> {
 
   @override
   Widget build(BuildContext context) {
-    // [2-003] 게스트(흑 Black / 후공) 접속 시 화면 180도 자동 반전
     final isGuest = widget.mode == GameMode.bleGuest;
     String turnInfo = winnerMessage ??
         (currentTurn == ChessSide.white ? '백(♔) 차례' : '흑(♚) 차례');
@@ -641,15 +653,89 @@ class _ChessGameScreenState extends State<ChessGameScreen> {
       }
     }
 
+    final is3D = pieceStyle == ChessPieceStyle.shaded3D;
+
     return Scaffold(
       backgroundColor: const Color(0xFFF5E6C8),
       appBar: AppBar(
-        title: Text(turnInfo, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 18)),
+        title: Text(turnInfo, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 17)),
         backgroundColor: currentTurn == ChessSide.white
             ? const Color(0xFF455A64)
             : const Color(0xFF212121),
         foregroundColor: Colors.white,
         actions: [
+          // [5-002] 2D / 3D 기물 스타일 선택 버튼
+          PopupMenuButton<ChessPieceStyle>(
+            tooltip: '2D / 3D Style',
+            initialValue: pieceStyle,
+            onSelected: (ChessPieceStyle selected) {
+              setState(() => pieceStyle = selected);
+            },
+            itemBuilder: (context) => [
+              PopupMenuItem(
+                value: ChessPieceStyle.shaded3D,
+                child: Row(
+                  children: [
+                    Icon(
+                      Icons.view_in_ar,
+                      size: 18,
+                      color: is3D ? const Color(0xFF8D5B2C) : Colors.black54,
+                    ),
+                    const SizedBox(width: 8),
+                    Text(
+                      '3D (Shadow)',
+                      style: TextStyle(fontWeight: is3D ? FontWeight.bold : FontWeight.normal),
+                    ),
+                    if (is3D) ...[
+                      const Spacer(),
+                      const Icon(Icons.check, size: 16, color: Color(0xFF8D5B2C)),
+                    ],
+                  ],
+                ),
+              ),
+              PopupMenuItem(
+                value: ChessPieceStyle.flat2D,
+                child: Row(
+                  children: [
+                    Icon(
+                      Icons.crop_square,
+                      size: 18,
+                      color: !is3D ? const Color(0xFF8D5B2C) : Colors.black54,
+                    ),
+                    const SizedBox(width: 8),
+                    Text(
+                      '2D (Flat)',
+                      style: TextStyle(fontWeight: !is3D ? FontWeight.bold : FontWeight.normal),
+                    ),
+                    if (!is3D) ...[
+                      const Spacer(),
+                      const Icon(Icons.check, size: 16, color: Color(0xFF8D5B2C)),
+                    ],
+                  ],
+                ),
+              ),
+            ],
+            child: Container(
+              margin: const EdgeInsets.symmetric(vertical: 10, horizontal: 4),
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+              decoration: BoxDecoration(
+                color: Colors.white.withValues(alpha: 0.18),
+                borderRadius: BorderRadius.circular(16),
+                border: Border.all(color: Colors.white54, width: 1),
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(is3D ? Icons.view_in_ar : Icons.crop_square, size: 15, color: Colors.white),
+                  const SizedBox(width: 4),
+                  Text(
+                    is3D ? '3D' : '2D',
+                    style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Colors.white),
+                  ),
+                ],
+              ),
+            ),
+          ),
           if (widget.mode == GameMode.localPassAndPlay)
             IconButton(
               icon: const Icon(Icons.refresh),
@@ -728,21 +814,9 @@ class _ChessGameScreenState extends State<ChessGameScreen> {
             alignment: Alignment.center,
             children: [
               if (piece != null)
-                Text(
-                  piece.symbol,
-                  style: TextStyle(
-                    fontSize: cellSize * 0.72,
-                    height: 1.0,
-                    color: piece.side == ChessSide.white ? Colors.white : const Color(0xFF1A1A1A),
-                    shadows: [
-                      Shadow(
-                        color: piece.side == ChessSide.white ? Colors.black87 : Colors.white54,
-                        blurRadius: 2.5,
-                        offset: const Offset(0.5, 1.2),
-                      ),
-                    ],
-                  ),
-                ),
+                pieceStyle == ChessPieceStyle.shaded3D
+                    ? _build3DPiece(piece, cellSize, isSelected)
+                    : _build2DPiece(piece, cellSize),
               if (isTarget)
                 Container(
                   width: piece == null ? cellSize * 0.30 : cellSize * 0.85,
@@ -757,6 +831,113 @@ class _ChessGameScreenState extends State<ChessGameScreen> {
                 ),
             ],
           ),
+        ),
+      ),
+    );
+  }
+
+  // 기존 2D 플랫 기물 렌더링
+  Widget _build2DPiece(ChessPiece piece, double cellSize) {
+    return Text(
+      piece.flatSymbol,
+      style: TextStyle(
+        fontSize: cellSize * 0.72,
+        height: 1.0,
+        color: piece.side == ChessSide.white ? Colors.white : const Color(0xFF1A1A1A),
+        shadows: [
+          Shadow(
+            color: piece.side == ChessSide.white ? Colors.black87 : Colors.white54,
+            blurRadius: 2.5,
+            offset: const Offset(0.5, 1.2),
+          ),
+        ],
+      ),
+    );
+  }
+
+  // 3D 입체 음영 체스 기물 렌더링 (바닥 접지 그림자 + 입체 바디 + 광택 하이라이트)
+  Widget _build3DPiece(ChessPiece piece, double cellSize, bool isSelected) {
+    final isWhite = piece.side == ChessSide.white;
+    final liftOffset = isSelected ? -cellSize * 0.06 : 0.0;
+
+    return Transform.translate(
+      offset: Offset(0, liftOffset),
+      child: SizedBox(
+        width: cellSize * 0.88,
+        height: cellSize * 0.88,
+        child: Stack(
+          alignment: Alignment.center,
+          children: [
+            // 1. 체스판 위 바닥 접촉 타원 그림자 (Contact Shadow)
+            Positioned(
+              bottom: cellSize * 0.06,
+              child: Container(
+                width: cellSize * 0.62,
+                height: cellSize * 0.18,
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(cellSize),
+                  boxShadow: [
+                    BoxShadow(
+                      color: Colors.black.withValues(alpha: isSelected ? 0.55 : 0.42),
+                      blurRadius: isSelected ? 6 : 3.5,
+                      spreadRadius: 0.5,
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            // 2. 기물 3D 입체 외곽선 및 깊이감 그림자 레이어
+            Text(
+              piece.solidSymbol,
+              style: TextStyle(
+                fontSize: cellSize * 0.75,
+                height: 1.0,
+                color: isWhite ? const Color(0xFF4E342E) : const Color(0xFF000000),
+                shadows: [
+                  Shadow(
+                    color: Colors.black.withValues(alpha: 0.55),
+                    offset: Offset(cellSize * 0.03, cellSize * 0.05),
+                    blurRadius: 3.0,
+                  ),
+                  Shadow(
+                    color: isWhite ? const Color(0xFF3E2723) : const Color(0xFF78909C),
+                    offset: const Offset(-0.8, -0.8),
+                    blurRadius: 1.0,
+                  ),
+                ],
+              ),
+            ),
+            // 3. 상아(백) / 흑단(흑) 방사형 입체 그라디언트 바디
+            ShaderMask(
+              blendMode: BlendMode.srcIn,
+              shaderCallback: (bounds) {
+                return RadialGradient(
+                  center: const Alignment(-0.35, -0.45),
+                  radius: 0.95,
+                  colors: isWhite
+                      ? const [
+                          Color(0xFFFFFFFF), // 상단 좌측 정반사 하이라이트
+                          Color(0xFFFFF8E7), // 따뜻한 상아빛 중간톤
+                          Color(0xFFD7CCC8), // 하단 우측 음영
+                        ]
+                      : const [
+                          Color(0xFF78909C), // 상단 좌측 광택 하이라이트
+                          Color(0xFF263238), // 흑단 중간톤
+                          Color(0xFF0A0A0A), // 하단 우측 깊은 그림자
+                        ],
+                  stops: const [0.0, 0.55, 1.0],
+                ).createShader(bounds);
+              },
+              child: Text(
+                piece.solidSymbol,
+                style: TextStyle(
+                  fontSize: cellSize * 0.72,
+                  height: 1.0,
+                  color: Colors.white,
+                ),
+              ),
+            ),
+          ],
         ),
       ),
     );
