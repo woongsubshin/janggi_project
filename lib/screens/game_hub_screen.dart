@@ -3,6 +3,7 @@ import '../core/ad_banner_widget.dart';
 import '../core/app_language.dart';
 import '../games/janggi/janggi_lobby_screen.dart';
 import '../games/omok/omok_lobby_screen.dart';
+import '../games/chess/chess_lobby_screen.dart';
 
 // [1-001] 통합 게임 선택 로비 화면 (다국어 지원)
 class GameHubScreen extends StatelessWidget {
@@ -48,7 +49,13 @@ class GameHubScreen extends StatelessWidget {
             subtitle: langCtrl.tr('chess_sub'),
             icon: Icons.castle,
             color: const Color(0xFF37474F),
-            isAvailable: false,
+            isAvailable: true,
+            onTap: () {
+              Navigator.push(
+                context,
+                MaterialPageRoute(builder: (_) => const ChessLobbyScreen()),
+              );
+            },
           ),
           _GameMenuItem(
             title: langCtrl.tr('baduk_title'),
